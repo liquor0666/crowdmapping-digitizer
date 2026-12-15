@@ -1,0 +1,2393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CrowdMap Digitizer — Simplified Grid Mode</title>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css';" />
+  <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.16.0/dist/leaflet-geoman.css"
+        onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/@geoman-io/leaflet-geoman-free@2.16.0/dist/leaflet-geoman.css';" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    if (!window.L) {
+      document.write('<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"><\/script>');
+    }
+  </script>
+  <script src="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.16.0/dist/leaflet.min.js"></script>
+  <script src="https://unpkg.com/@turf/turf@6/turf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { display: flex; height: 100vh; width: 100vw; background: #0f172a; color: #f8fafc; overflow: hidden; }
+    #sidebar {
+      width: 344px; min-width: 344px; height: 100%; background: #1e293b; border-right: 1px solid #334155;
+      padding: 14px; display: flex; flex-direction: column; gap: 10px; z-index: 1000; overflow-y: auto;
+    }
+    h1 { font-size: 1.05rem; font-weight: 700; color: #38bdf8; }
+    .section-title { font-size: 0.78rem; font-weight: 700; color: #e2e8f0; margin-bottom: 6px; letter-spacing: 0.02em; }
+    .card { background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 10px; }
+    label { display: block; font-size: 0.74rem; color: #94a3b8; margin-bottom: 3px; }
+    input, select, textarea {
+      width: 100%; background: #1e293b; border: 1px solid #475569; color: #f8fafc;
+      padding: 6px 8px; border-radius: 6px; font-size: 0.8rem; margin-bottom: 6px;
+    }
+    textarea { min-height: 54px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.72rem; }
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+    button {
+      width: 100%; padding: 8px 9px; border: none; border-radius: 6px; font-weight: 600;
+      cursor: pointer; font-size: 0.8rem; transition: 0.15s; margin-top: 4px;
+    }
+    button:first-child { margin-top: 0; }
+    button.small-btn { width: auto; padding: 4px 7px; font-size: 0.7rem; margin-top: 0; }
+    button.mode-seg { margin-top: 0; padding: 7px 6px; font-size: 0.76rem; background: #1e293b; color: #cbd5e1; border: 1px solid #475569; }
+    button.mode-seg.active-pan { background: #0284c7; color: #ffffff; border-color: #38bdf8; }
+    button.mode-seg.active-draw { background: #16a34a; color: #ffffff; border-color: #4ade80; }
+    button.mode-seg.active-select { background: #d97706; color: #ffffff; border-color: #fbbf24; }
+    .btn-primary { background: #0284c7; color: white; }
+    .btn-primary:hover { background: #0369a1; }
+    .btn-mode.active { background: #d97706; color: white; }
+    .btn-success { background: #16a34a; color: white; }
+    .btn-success:hover { background: #15803d; }
+    .btn-secondary { background: #334155; color: #e2e8f0; }
+    .btn-secondary:hover { background: #475569; }
+    .btn-danger { background: #991b1b; color: #fecaca; }
+    .btn-danger:hover { background: #b91c1c; }
+    #status-log {
+      font-size: 0.78rem; color: #cbd5e1; background: #020617; padding: 8px;
+      border-radius: 6px; border-left: 3px solid #38bdf8; min-height: 46px; word-break: break-word;
+    }
+    #map { position: relative; flex: 1; height: 100%; min-width: 0; background: #1e293b; }
+
+    #map.cursor-pan, #map.cursor-pan .leaflet-container { cursor: grab; }
+    #map.cursor-pan:active, #map.cursor-pan .leaflet-container:active { cursor: grabbing; }
+
+    #map.cursor-draw,
+    #map.cursor-draw .leaflet-container,
+    #map.cursor-draw .leaflet-interactive { cursor: crosshair !important; }
+
+    #map.cursor-select,
+    #map.cursor-select .leaflet-container { cursor: default; }
+    #map.cursor-select .leaflet-interactive { cursor: pointer !important; }
+
+    #customDrawBar {
+      position: absolute; top: 12px; left: 54px; z-index: 950;
+      display: none; align-items: center; gap: 5px;
+      background: #1e293b; border: 1px solid #475569; border-radius: 8px;
+      padding: 6px 8px; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+    }
+    #customDrawBar.visible { display: flex; flex-wrap: wrap; }
+    #customDrawBar button.draw-tool-btn {
+      width: auto; margin-top: 0; padding: 5px 8px; font-size: 0.73rem;
+      background: #0f172a; color: #e2e8f0; border: 1px solid #475569;
+    }
+    #customDrawBar button.draw-tool-btn.selected-tool {
+      background: #16a34a; color: #ffffff; border-color: #4ade80;
+    }
+    #customDrawBar button.draw-action-btn {
+      width: auto; margin-top: 0; padding: 5px 8px; font-size: 0.73rem;
+      background: #334155; color: #f8fafc;
+    }
+    #customDrawBar button.draw-finish-btn {
+      width: auto; margin-top: 0; padding: 5px 8px; font-size: 0.73rem;
+      background: #0284c7; color: #ffffff;
+    }
+
+    .badge { display: inline-block; padding: 2px 7px; border-radius: 99px; font-size: 0.72rem; background: #334155; }
+    .badge.joined { background: #14532d; color: #86efac; }
+    .legend { font-size: 0.72rem; color: #cbd5e1; display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 4px; }
+
+    /* Layers & Users Panels */
+    #layersList, #usersList { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+    .layer-item, .user-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      background: #1e293b; border: 1px solid #334155; border-radius: 6px; padding: 6px 8px;
+      font-size: 0.75rem;
+    }
+    .layer-item.target-active { border-color: #38bdf8; box-shadow: inset 0 0 0 1px #38bdf8; }
+    .layer-left { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+    .layer-left input[type="checkbox"],
+    .layer-left input[type="radio"] { width: auto; margin: 0; cursor: pointer; }
+    .layer-swatch { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; }
+    .layer-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .layer-actions { display: flex; gap: 4px; flex-shrink: 0; }
+    .draw-target-note { font-size: 0.71rem; color: #94a3b8; margin-bottom: 6px; }
+    .empty-hint { font-size: 0.72rem; color: #94a3b8; }
+
+    /* Team Chat */
+    #chatMessages {
+      max-height: 130px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px;
+      background: #1e293b; border: 1px solid #334155; border-radius: 6px; padding: 6px; margin-bottom: 6px;
+    }
+    .chat-msg { font-size: 0.72rem; line-height: 1.3; padding: 4px 6px; border-radius: 5px; background: #0f172a; }
+    .chat-meta { color: #38bdf8; font-weight: 600; font-size: 0.68rem; }
+    .chat-grid-tag { color: #fbbf24; font-size: 0.68rem; margin-left: 4px; }
+
+    /* Non-blocking floating dialog panels so map features stay visible & clickable */
+    .modal-backdrop {
+      display: none; position: fixed; top: 14px; right: 14px;
+      z-index: 2000; pointer-events: none;
+    }
+    .modal-box {
+      width: 320px; max-width: calc(100vw - 380px);
+      background: rgba(30, 41, 59, 0.96); border: 1px solid #475569; border-radius: 10px;
+      padding: 14px; box-shadow: 0 16px 36px rgba(0, 0, 0, 0.55);
+      max-height: calc(100vh - 28px); overflow-y: auto; pointer-events: auto;
+    }
+    .modal-header {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      cursor: move; user-select: none; margin-bottom: 6px;
+    }
+    .modal-box h2 { font-size: 0.94rem; color: #38bdf8; margin-bottom: 0; }
+    .modal-box p { font-size: 0.74rem; color: #cbd5e1; margin-bottom: 8px; line-height: 1.35; }
+    button.dialog-mini-btn {
+      width: auto; margin-top: 0; padding: 2px 7px; font-size: 0.7rem;
+      background: #334155; color: #e2e8f0;
+    }
+  </style>
+</head>
+<body>
+
+<div id="sidebar">
+  <div>
+    <h1>CrowdMap Digitizer</h1>
+    <p style="font-size: 0.74rem; color: #94a3b8;">Grid Mode · Click to Lock</p>
+  </div>
+
+  <!-- 1. User, Team & Grid Mode -->
+  <div class="card">
+    <div class="row-2">
+      <div>
+        <label for="mapperId">Your Name / ID</label>
+        <input type="text" id="mapperId" placeholder="e.g. brian_clarks" style="margin-bottom: 6px;" />
+      </div>
+      <div>
+        <label for="teamCodeInput">Team ID</label>
+        <input type="text" id="teamCodeInput" placeholder="e.g. team-01" style="margin-bottom: 6px;" />
+      </div>
+    </div>
+
+    <div class="row-2" style="margin-bottom: 6px;">
+      <button type="button" class="btn-success" id="joinTeamBtn" style="margin-top: 0;">Join Team</button>
+      <button type="button" class="btn-secondary" id="leaveTeamBtn" style="margin-top: 0;">Leave Team</button>
+    </div>
+
+    <button type="button" class="btn-primary btn-mode" id="gridModeBtn">Grid Mode: OFF (Click to Enter)</button>
+    <button type="button" class="btn-secondary" id="openGridDialogBtn">Create 4-Corner Grid</button>
+    <button type="button" class="btn-secondary" id="refreshGridsBtn">Refresh Grids</button>
+    <button type="button" class="btn-danger" id="clearAllGridsBtn">Clear All Grids</button>
+
+    <div style="margin-top: 7px; font-size: 0.78rem;">
+      Current Grid: <span id="activeGridBadge" class="badge">None</span>
+    </div>
+    <div class="legend">
+      <span><i class="dot" style="background:#22c55e;"></i>Available</span>
+      <span><i class="dot" style="background:#ef4444;"></i>Locked</span>
+    </div>
+  </div>
+
+  <!-- Cursor Mode: Pan / Draw / Select -->
+  <div class="card">
+    <div class="section-title">Cursor Mode</div>
+    <div class="row-3">
+      <button type="button" class="mode-seg active-pan" id="cursorPanBtn">Pan</button>
+      <button type="button" class="mode-seg" id="cursorDrawBtn">Draw</button>
+      <button type="button" class="mode-seg" id="cursorSelectBtn">Select</button>
+    </div>
+    <div id="cursorModeHint" style="font-size: 0.71rem; color: #94a3b8; margin-top: 6px;">
+      Pan: Drag & zoom the map freely.
+    </div>
+  </div>
+
+  <!-- 2. Layers Section -->
+  <div class="card">
+    <div class="section-title">Layers</div>
+    <div id="drawTargetLabel" class="draw-target-note">Draw target: Grid Digitizing (Submission)</div>
+    <div id="layersList"></div>
+    <div class="row-2">
+      <button type="button" class="btn-success" id="openCreateVectorBtn">+ Vector Layer</button>
+      <button type="button" class="btn-primary" id="openDigitizeUploadBtn">+ Upload to Digitize</button>
+    </div>
+    <div class="row-2" style="margin-top: 6px;">
+      <button type="button" class="btn-secondary" id="openAddGeojsonBtn">+ GeoJSON</button>
+      <button type="button" class="btn-secondary" id="openAddTileBtn">+ XYZ Tile</button>
+    </div>
+    <div class="row-2" style="margin-top: 6px;">
+      <button type="button" class="btn-secondary" id="openAddWmsBtn">+ WMS Layer</button>
+      <button type="button" class="btn-secondary" id="openAddWfsBtn">+ WFS Layer</button>
+    </div>
+  </div>
+
+  <!-- 3. Active Team Members, Layer Push & Chat -->
+  <div class="card">
+    <div class="section-title">Team Members <span id="teamBadge" class="badge">Not Joined</span></div>
+    <label class="draw-target-note" style="display:flex;align-items:center;gap:6px;cursor:pointer;margin-bottom:8px;">
+      <input type="checkbox" id="autoPushTeamCheckbox" checked style="width:auto;margin:0;" />
+      <span>Auto-push finished features to team</span>
+    </label>
+
+    <div id="usersList">
+      <div class="empty-hint">Click "Join Team" with a Team ID to see live members in your team.</div>
+    </div>
+
+    <label for="shareSourceSelect" style="margin-top: 8px;">Layer to Push Onto Teammate's Map</label>
+    <select id="shareSourceSelect">
+      <option value="__current__">Current Drawn / Target Vector Layer</option>
+    </select>
+    <button type="button" class="btn-primary" id="syncSharedLayersBtn">Sync Team Layers Now</button>
+
+    <div class="section-title" style="margin-top: 10px;">Team Chat</div>
+    <div id="chatMessages">
+      <div class="empty-hint">Join a team above to chat with active teammates.</div>
+    </div>
+    <div class="row-2" style="grid-template-columns: 1fr auto;">
+      <input type="text" id="chatInput" placeholder="Message your team..." style="margin-bottom: 0;" />
+      <button type="button" class="btn-success small-btn" id="sendChatBtn" style="padding: 6px 10px;">Send</button>
+    </div>
+  </div>
+
+  <!-- 4. Submit & Export -->
+  <div class="card">
+    <button type="button" class="btn-success" id="submitGridBtn">Submit Grid</button>
+    <button type="button" class="btn-primary" id="submitAndReenterBtn">Submit & Enter Grid Mode</button>
+    <button type="button" class="btn-secondary" id="exportGeojsonBtn">Export Local GeoJSON</button>
+  </div>
+
+  <div id="status-log">Enter your Name / ID and Team ID, then click "Join Team".</div>
+</div>
+
+<div id="map" class="cursor-pan">
+  <div id="customDrawBar" aria-label="Draw Tools">
+    <button type="button" class="draw-tool-btn selected-tool" id="toolPolygonBtn">Polygon</button>
+    <button type="button" class="draw-tool-btn" id="toolLineBtn">Line</button>
+    <button type="button" class="draw-tool-btn" id="toolRectBtn">Rectangle</button>
+    <button type="button" class="draw-tool-btn" id="toolPointBtn">Point</button>
+    <button type="button" class="draw-finish-btn" id="toolFinishBtn">Finish</button>
+    <button type="button" class="draw-action-btn" id="toolUndoBtn">Undo Pt</button>
+    <button type="button" class="draw-action-btn" id="toolCancelBtn">Cancel</button>
+  </div>
+</div>
+
+<!-- Dialog 0: Create New Editable Vector Layer -->
+<div id="create-vector-modal" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h2>Create Editable Vector Layer</h2>
+      <button type="button" class="dialog-mini-btn" data-close-modal="create-vector-modal">Hide</button>
+    </div>
+    <p>Drag this box aside anytime to see map features while digitizing.</p>
+    <label for="newVectorName">Layer Name</label>
+    <input type="text" id="newVectorName" placeholder="e.g. Custom Field Polygons" />
+    <label for="newVectorColor">Feature Color</label>
+    <input type="color" id="newVectorColor" value="#38bdf8" style="height: 32px; padding: 2px;" />
+    <button type="button" class="btn-success" id="confirmCreateVectorBtn">Create Layer</button>
+    <button type="button" class="btn-secondary" id="cancelCreateVectorBtn">Cancel</button>
+  </div>
+</div>
+
+<!-- Dialog 0b: Upload File to Digitize -->
+<div id="digitize-upload-modal" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h2>Upload File to Digitize</h2>
+      <button type="button" class="dialog-mini-btn" data-close-modal="digitize-upload-modal">Hide</button>
+    </div>
+    <p>Import a <code>.geojson</code> / <code>.json</code> file as an editable digitizing layer so you can add, refine, or submit features.</p>
+    <label for="digitizeLayerName">Editable Layer Name</label>
+    <input type="text" id="digitizeLayerName" placeholder="e.g. Imported Buildings to Digitize" />
+    <label for="digitizeLayerColor">Feature Color</label>
+    <input type="color" id="digitizeLayerColor" value="#22c55e" style="height: 32px; padding: 2px;" />
+    <label for="digitizeFileInput">Choose GeoJSON / JSON File</label>
+    <input type="file" id="digitizeFileInput" accept=".geojson,.json,application/geo+json,application/json" />
+    <label for="digitizeTextInput">Or Paste GeoJSON</label>
+    <textarea id="digitizeTextInput" placeholder='{"type":"FeatureCollection","features":[...]}'></textarea>
+    <label class="draw-target-note" style="display:flex;align-items:center;gap:6px;cursor:pointer;margin-bottom:8px;">
+      <input type="checkbox" id="stageForGridSubmitCheckbox" checked style="width:auto;margin:0;" />
+      <span>Also stage features for active Grid submission</span>
+    </label>
+    <button type="button" class="btn-success" id="confirmDigitizeUploadBtn">Load & Digitize</button>
+    <button type="button" class="btn-secondary" id="cancelDigitizeUploadBtn">Cancel</button>
+  </div>
+</div>
+
+<!-- Dialog 1: Create 4-Corner Grids -->
+<div id="modal-backdrop" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h2>Create Grids for All Users</h2>
+      <button type="button" class="dialog-mini-btn" data-close-modal="modal-backdrop">Hide</button>
+    </div>
+    <p>Choose rows and columns, then click <strong>4 corners</strong> on the map. Grids are named <strong>Grid 1</strong>, <strong>Grid 2</strong>, etc.</p>
+    <div class="row-2">
+      <div>
+        <label for="dialogRows">Rows</label>
+        <input type="number" id="dialogRows" value="3" min="1" max="15" />
+      </div>
+      <div>
+        <label for="dialogCols">Columns</label>
+        <input type="number" id="dialogCols" value="3" min="1" max="15" />
+      </div>
+    </div>
+    <button type="button" class="btn-primary" id="startCornersBtn">Start Picking 4 Corners</button>
+    <button type="button" class="btn-secondary" id="cancelDialogBtn">Cancel</button>
+  </div>
+</div>
+
+<!-- Dialog 2: Add GeoJSON Layer -->
+<div id="geojson-modal" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h2>Add GeoJSON Layer</h2>
+      <button type="button" class="dialog-mini-btn" data-close-modal="geojson-modal">Hide</button>
+    </div>
+    <p>Load a <code>.geojson</code> / <code>.json</code> file or paste GeoJSON text below.</p>
+    <label for="geojsonLayerName">Layer Name</label>
+    <input type="text" id="geojsonLayerName" placeholder="e.g. Study Area Boundary" />
+    <label for="geojsonLayerColor">Stroke / Fill Color</label>
+    <input type="color" id="geojsonLayerColor" value="#f59e0b" style="height: 32px; padding: 2px;" />
+    <label for="geojsonFileInput">Upload GeoJSON File</label>
+    <input type="file" id="geojsonFileInput" accept=".geojson,.json,application/geo+json,application/json" />
+    <label for="geojsonTextInput">Or Paste GeoJSON</label>
+    <textarea id="geojsonTextInput" placeholder='{"type":"FeatureCollection","features":[...]}'></textarea>
+    <button type="button" class="btn-primary" id="confirmAddGeojsonBtn">Add GeoJSON Layer</button>
+    <button type="button" class="btn-secondary" id="cancelGeojsonBtn">Cancel</button>
+  </div>
+</div>
+
+<!-- Dialog 3: Add XYZ Tile Layer -->
+<div id="tile-modal" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h2>Add XYZ Tile Layer</h2>
+      <button type="button" class="dialog-mini-btn" data-close-modal="tile-modal">Hide</button>
+    </div>
+    <p>Add an XYZ raster overlay using <code>{z}</code>, <code>{x}</code>, and <code>{y}</code>.</p>
+    <label for="tileLayerName">Layer Name</label>
+    <input type="text" id="tileLayerName" placeholder="e.g. Custom Orthomosaic" />
+    <label for="tileLayerUrl">XYZ Tile URL</label>
+    <input type="text" id="tileLayerUrl" placeholder="https://example.com/tiles/{z}/{x}/{y}.png" />
+    <label for="tileLayerOpacity">Opacity (0.1 to 1.0)</label>
+    <input type="number" id="tileLayerOpacity" value="0.85" min="0.1" max="1" step="0.05" />
+    <button type="button" class="btn-primary" id="confirmAddTileBtn">Add Tile Layer</button>
+    <button type="button" class="btn-secondary" id="cancelTileBtn">Cancel</button>
+  </div>
+</div>
+
+<!-- Dialog 4: Add WMS Layer -->
+<div id="wms-modal" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h2>Add WMS Layer (Raster Map)</h2>
+      <button type="button" class="dialog-mini-btn" data-close-modal="wms-modal">Hide</button>
+    </div>
+    <p>Enter a WMS service URL and layer name to render server map images over the map.</p>
+    <label for="wmsLayerName">Display Name</label>
+    <input type="text" id="wmsLayerName" placeholder="e.g. County Parcels WMS" />
+    <label for="wmsBaseUrl">WMS Base URL</label>
+    <input type="text" id="wmsBaseUrl" placeholder="https://example.com/geoserver/wms" />
+    <label for="wmsLayersParam">WMS Layer Name (LAYERS)</label>
+    <input type="text" id="wmsLayersParam" placeholder="e.g. workspace:parcels" />
+    <div class="row-2">
+      <div>
+        <label for="wmsFormat">Format</label>
+        <select id="wmsFormat">
+          <option value="image/png">image/png</option>
+          <option value="image/jpeg">image/jpeg</option>
+        </select>
+      </div>
+      <div>
+        <label for="wmsOpacity">Opacity</label>
+        <input type="number" id="wmsOpacity" value="0.8" min="0.1" max="1" step="0.05" />
+      </div>
+    </div>
+    <button type="button" class="btn-primary" id="confirmAddWmsBtn">Add WMS Layer</button>
+    <button type="button" class="btn-secondary" id="cancelWmsBtn">Cancel</button>
+  </div>
+</div>
+
+<!-- Dialog 5: Add WFS Layer -->
+<div id="wfs-modal" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h2>Add WFS Layer (Vector Features)</h2>
+      <button type="button" class="dialog-mini-btn" data-close-modal="wfs-modal">Hide</button>
+    </div>
+    <p>Fetch vector features as GeoJSON from a WFS endpoint (requires CORS enabled on the WFS server).</p>
+    <label for="wfsLayerName">Display Name</label>
+    <input type="text" id="wfsLayerName" placeholder="e.g. Roads WFS" />
+    <label for="wfsBaseUrl">WFS Base URL</label>
+    <input type="text" id="wfsBaseUrl" placeholder="https://example.com/geoserver/wfs" />
+    <label for="wfsTypeName">Feature Type Name (typeName / typeNames)</label>
+    <input type="text" id="wfsTypeName" placeholder="e.g. workspace:roads" />
+    <div class="row-2">
+      <div>
+        <label for="wfsVersion">WFS Version</label>
+        <select id="wfsVersion">
+          <option value="2.0.0">2.0.0</option>
+          <option value="1.1.0">1.1.0</option>
+          <option value="1.0.0">1.0.0</option>
+        </select>
+      </div>
+      <div>
+        <label for="wfsColor">Feature Color</label>
+        <input type="color" id="wfsColor" value="#a855f7" style="height: 32px; padding: 2px;" />
+      </div>
+    </div>
+    <button type="button" class="btn-primary" id="confirmAddWfsBtn">Load WFS Layer</button>
+    <button type="button" class="btn-secondary" id="cancelWfsBtn">Cancel</button>
+  </div>
+</div>
+
+<script>
+  function logStatus(msg) {
+    const el = document.getElementById("status-log");
+    if (el) el.innerText = msg;
+  }
+
+  function hideAllDialogs() {
+    document.querySelectorAll(".modal-backdrop").forEach((m) => {
+      m.style.display = "none";
+    });
+  }
+
+  document.querySelectorAll("[data-close-modal]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.getAttribute("data-close-modal");
+      const el = id ? document.getElementById(id) : null;
+      if (el) el.style.display = "none";
+    });
+  });
+
+  document.querySelectorAll(".modal-box").forEach((box) => {
+    const header = box.querySelector(".modal-header");
+    const wrapper = box.closest(".modal-backdrop");
+    if (!header || !wrapper) return;
+
+    let draggingBox = false;
+    let offsetX = 0;
+    let offsetY = 0;
+
+    header.addEventListener("mousedown", (ev) => {
+      if (ev.target.closest("button")) return;
+      draggingBox = true;
+      const rect = box.getBoundingClientRect();
+      offsetX = ev.clientX - rect.left;
+      offsetY = ev.clientY - rect.top;
+      wrapper.style.right = "auto";
+      wrapper.style.top = "0px";
+      wrapper.style.left = "0px";
+      box.style.transform = `translate(${rect.left}px, ${rect.top}px)`;
+    });
+
+    window.addEventListener("mousemove", (ev) => {
+      if (!draggingBox) return;
+      const maxX = Math.max(0, window.innerWidth - box.offsetWidth);
+      const maxY = Math.max(0, window.innerHeight - box.offsetHeight);
+      const x = Math.min(Math.max(0, ev.clientX - offsetX), maxX);
+      const y = Math.min(Math.max(0, ev.clientY - offsetY), maxY);
+      box.style.transform = `translate(${x}px, ${y}px)`;
+    });
+
+    window.addEventListener("mouseup", () => {
+      draggingBox = false;
+    });
+  });
+
+  window.addEventListener("error", (ev) => {
+    logStatus("JS Error: " + (ev.message || "Unknown error"));
+  });
+
+  window.addEventListener("unhandledrejection", (ev) => {
+    logStatus("Async Error: " + (ev.reason?.message || ev.reason || "Promise failed"));
+  });
+
+  if (!window.L) {
+    logStatus("Leaflet failed to load from CDN. Check network/firewall.");
+    throw new Error("Leaflet (window.L) not loaded");
+  }
+
+  const SUPABASE_URL = "place your url here";
+  const SUPABASE_ANON_KEY = "place your key here";
+  const supabaseClient = (window.supabase && typeof window.supabase.createClient === "function")
+    ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+    : null;
+
+  const FallbackGridBasemap = L.GridLayer.extend({
+    createTile: function (coords) {
+      const tile = document.createElement("canvas");
+      const size = this.getTileSize();
+      tile.width = size.x;
+      tile.height = size.y;
+      const ctx = tile.getContext("2d");
+
+      ctx.fillStyle = "#162032";
+      ctx.fillRect(0, 0, size.x, size.y);
+
+      ctx.strokeStyle = "#26364e";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(0.5, 0.5, size.x - 1, size.y - 1);
+
+      ctx.strokeStyle = "#1e2c42";
+      ctx.beginPath();
+      ctx.moveTo(size.x / 2, 0);
+      ctx.lineTo(size.x / 2, size.y);
+      ctx.moveTo(0, size.y / 2);
+      ctx.lineTo(size.x, size.y / 2);
+      ctx.stroke();
+
+      ctx.fillStyle = "#64748b";
+      ctx.font = "11px monospace";
+      ctx.fillText(`z${coords.z} x${coords.x} y${coords.y}`, 8, 18);
+      return tile;
+    }
+  });
+
+  const fallbackBasemap = new FallbackGridBasemap({ maxZoom: 21 });
+  const esriSat = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
+    maxNativeZoom: 18, maxZoom: 21, attribution: "Tiles &copy; Esri"
+  });
+  const osm = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxNativeZoom: 19, maxZoom: 21, attribution: "&copy; OpenStreetMap contributors"
+  });
+  const openTopo = L.tileLayer("https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", {
+    maxNativeZoom: 17, maxZoom: 21, attribution: "&copy; OpenTopoMap (CC-BY-SA)"
+  });
+
+  const map = L.map("map", {
+    center: [-1.2875, 36.815],
+    zoom: 16,
+    maxZoom: 21,
+    layers: [fallbackBasemap, esriSat]
+  });
+
+  L.control.layers({
+    "Coordinate Grid (Fallback)": fallbackBasemap,
+    "Esri World Imagery": esriSat,
+    "OpenStreetMap": osm,
+    "OpenTopoMap": openTopo
+  }).addTo(map);
+
+  document.getElementById("map").addEventListener("contextmenu", (ev) => {
+    if (cursorMode === "draw") {
+      ev.preventDefault();
+    }
+  });
+
+  let externalTileErrors = 0;
+  [esriSat, osm, openTopo].forEach((lyr) => {
+    lyr.on("tileerror", () => {
+      externalTileErrors += 1;
+      if (!map.hasLayer(fallbackBasemap)) {
+        map.addLayer(fallbackBasemap);
+        fallbackBasemap.bringToBack();
+      }
+      if (externalTileErrors === 1) {
+        logStatus("External basemap tile blocked or slow; fallback grid basemap active.");
+      }
+    });
+  });
+
+  setTimeout(() => map.invalidateSize(), 150);
+  window.addEventListener("resize", () => map.invalidateSize());
+
+  /* Custom Sketch / Draw Engine: Polygon | Line | Rectangle | Point + Finish / Right-click */
+  let cursorMode = "pan";
+  let activeShapeType = "polygon";
+  let sketchPoints = [];
+  let sketchPreviewLayer = L.layerGroup().addTo(map);
+
+  let inGridMode = false;
+  let pickingCorners = false;
+  let cornerRows = 3;
+  let cornerCols = 3;
+  let pickedCorners = [];
+  let cornerMarkers = L.layerGroup().addTo(map);
+
+  let currentGridId = null;
+  let activeHighlightLayer = null;
+  let allGridsLayer = L.layerGroup().addTo(map);
+  const drawnItems = new L.FeatureGroup().addTo(map);
+  const localGridHistory = new Map();
+
+  function clearSessionGridSelection() {
+    currentGridId = null;
+    drawnItems.clearLayers();
+    if (activeHighlightLayer) {
+      map.removeLayer(activeHighlightLayer);
+      activeHighlightLayer = null;
+    }
+    const badge = document.getElementById("activeGridBadge");
+    if (badge) badge.innerText = "None";
+  }
+
+  function syncGridTooltipsVisibility() {
+    const showTooltips = (inGridMode || cursorMode === "select") && !pickingCorners;
+    allGridsLayer.eachLayer((geoJsonGroup) => {
+      if (typeof geoJsonGroup.eachLayer !== "function") return;
+      geoJsonGroup.eachLayer((sub) => {
+        if (!sub._gridTooltipText) return;
+        if (showTooltips) {
+          if (!sub.getTooltip()) {
+            sub.bindTooltip(sub._gridTooltipText);
+          }
+        } else {
+          sub.closeTooltip();
+          sub.unbindTooltip();
+        }
+      });
+    });
+  }
+
+  function setActiveShapeTool(shapeType) {
+    activeShapeType = shapeType;
+    sketchPoints = [];
+    sketchPreviewLayer.clearLayers();
+
+    document.getElementById("toolPolygonBtn").classList.toggle("selected-tool", shapeType === "polygon");
+    document.getElementById("toolLineBtn").classList.toggle("selected-tool", shapeType === "line");
+    document.getElementById("toolRectBtn").classList.toggle("selected-tool", shapeType === "rectangle");
+    document.getElementById("toolPointBtn").classList.toggle("selected-tool", shapeType === "point");
+
+    if (cursorMode === "draw") {
+      if (shapeType === "polygon") logStatus("Polygon draw ready: click vertices, then right-click or click Finish.");
+      if (shapeType === "line") logStatus("Line draw ready: click points, then right-click or click Finish.");
+      if (shapeType === "rectangle") logStatus("Rectangle draw ready: click two opposite corners.");
+      if (shapeType === "point") logStatus("Point draw ready: click anywhere on the map to place a point.");
+    }
+  }
+
+  function redrawSketchPreview() {
+    sketchPreviewLayer.clearLayers();
+    if (sketchPoints.length === 0) return;
+
+    sketchPoints.forEach((pt) => {
+      L.circleMarker(pt, {
+        radius: 4.5,
+        color: "#ffffff",
+        weight: 1.5,
+        fillColor: "#22c55e",
+        fillOpacity: 1,
+        interactive: false
+      }).addTo(sketchPreviewLayer);
+    });
+
+    if (sketchPoints.length >= 2) {
+      if (activeShapeType === "polygon" && sketchPoints.length >= 3) {
+        L.polygon(sketchPoints, {
+          color: "#4ade80",
+          weight: 2.5,
+          fillColor: "#22c55e",
+          fillOpacity: 0.2,
+          dashArray: "5, 4",
+          interactive: false
+        }).addTo(sketchPreviewLayer);
+      } else {
+        L.polyline(sketchPoints, {
+          color: "#4ade80",
+          weight: 2.5,
+          dashArray: "5, 4",
+          interactive: false
+        }).addTo(sketchPreviewLayer);
+      }
+    }
+  }
+
+  function finalizeSketchShape(showValidationMsg = true) {
+    if (cursorMode !== "draw") return;
+    let createdLeafletLayer = null;
+
+    if (activeShapeType === "polygon") {
+      if (sketchPoints.length < 3) {
+        if (showValidationMsg) logStatus("Need at least 3 points to finish a polygon.");
+        return;
+      }
+      createdLeafletLayer = L.polygon(sketchPoints, {
+        color: "#22c55e",
+        weight: 2.5,
+        fillColor: "#22c55e",
+        fillOpacity: 0.2
+      });
+    } else if (activeShapeType === "line") {
+      if (sketchPoints.length < 2) {
+        if (showValidationMsg) logStatus("Need at least 2 points to finish a line.");
+        return;
+      }
+      createdLeafletLayer = L.polyline(sketchPoints, {
+        color: "#22c55e",
+        weight: 3
+      });
+    } else if (activeShapeType === "rectangle") {
+      if (sketchPoints.length < 2) {
+        if (showValidationMsg) logStatus("Click two opposite corners to finish a rectangle.");
+        return;
+      }
+      const bounds = L.latLngBounds(sketchPoints[0], sketchPoints[1]);
+      createdLeafletLayer = L.rectangle(bounds, {
+        color: "#22c55e",
+        weight: 2.5,
+        fillColor: "#22c55e",
+        fillOpacity: 0.2
+      });
+    }
+
+    sketchPoints = [];
+    sketchPreviewLayer.clearLayers();
+
+    if (createdLeafletLayer) {
+      handleCreatedFeatureLayer(createdLeafletLayer);
+    }
+  }
+
+  function undoLastSketchPoint() {
+    if (cursorMode !== "draw") return;
+    if (sketchPoints.length === 0) {
+      return logStatus("No sketch points to undo.");
+    }
+    sketchPoints.pop();
+    redrawSketchPreview();
+    logStatus(`Undid last point (${sketchPoints.length} point(s) remaining).`);
+  }
+
+  function cancelSketchShape() {
+    sketchPoints = [];
+    sketchPreviewLayer.clearLayers();
+    if (cursorMode === "draw") {
+      logStatus("Cancelled current shape. Click map to start a new one.");
+    }
+  }
+
+  function applyCursorMode(mode, announce = true) {
+    cursorMode = mode;
+    const mapEl = document.getElementById("map");
+    const panBtn = document.getElementById("cursorPanBtn");
+    const drawBtn = document.getElementById("cursorDrawBtn");
+    const selectBtn = document.getElementById("cursorSelectBtn");
+    const hintEl = document.getElementById("cursorModeHint");
+    const drawBar = document.getElementById("customDrawBar");
+
+    mapEl.classList.remove("cursor-pan", "cursor-draw", "cursor-select");
+    panBtn.classList.remove("active-pan");
+    drawBtn.classList.remove("active-draw");
+    selectBtn.classList.remove("active-select");
+
+    if (mode !== "draw") {
+      sketchPoints = [];
+      sketchPreviewLayer.clearLayers();
+      drawBar.classList.remove("visible");
+    }
+
+    if (mode === "pan") {
+      mapEl.classList.add("cursor-pan");
+      panBtn.classList.add("active-pan");
+      if (map.dragging) map.dragging.enable();
+      if (hintEl) hintEl.textContent = "Pan: Drag & zoom the map freely.";
+      if (announce) logStatus("Cursor Mode: PAN (drag map to move, scroll to zoom).");
+    } else if (mode === "draw") {
+      hideAllDialogs();
+      mapEl.classList.add("cursor-draw");
+      drawBtn.classList.add("active-draw");
+      if (map.dragging) map.dragging.enable();
+      drawBar.classList.add("visible");
+      if (hintEl) {
+        hintEl.textContent = activeShapeType === "point"
+          ? "Draw: Click map to place a point feature."
+          : "Draw: Click points, then right-click or click Finish.";
+      }
+      if (announce) {
+        logStatus(
+          activeShapeType === "point"
+            ? "Cursor Mode: DRAW (POINT active). Click map to place a point."
+            : `Cursor Mode: DRAW (${activeShapeType.toUpperCase()} active). Click points, then right-click or click Finish.`
+        );
+      }
+    } else if (mode === "select") {
+      mapEl.classList.add("cursor-select");
+      selectBtn.classList.add("active-select");
+      if (map.dragging) map.dragging.enable();
+      if (hintEl) hintEl.textContent = "Select: Click features or grids to inspect/select without drawing.";
+      if (announce) logStatus("Cursor Mode: SELECT (click features or grids to inspect/select).");
+    }
+
+    syncGridTooltipsVisibility();
+  }
+
+  /* Layers Registry */
+  let gridsVisible = true;
+  let customLayers = [];
+  let activeDrawTargetId = null;
+
+  function getTeamCodeInput() {
+    return (document.getElementById("teamCodeInput").value || "").trim();
+  }
+
+  function updateTeamBadge() {
+    const badge = document.getElementById("teamBadge");
+    if (!badge) return;
+    if (joinedTeamCode && joinedMapperId) {
+      badge.innerText = `${joinedTeamCode} · Live`;
+      badge.classList.add("joined");
+    } else {
+      badge.innerText = "Not Joined";
+      badge.classList.remove("joined");
+    }
+  }
+
+  function updateDrawTargetLabel() {
+    const labelEl = document.getElementById("drawTargetLabel");
+    if (!labelEl) return;
+    if (!activeDrawTargetId) {
+      labelEl.textContent = "Draw target: Grid Digitizing (Submission)";
+      return;
+    }
+    const target = customLayers.find((x) => x.id === activeDrawTargetId);
+    labelEl.textContent = target ? `Draw target: ${target.name} [VECTOR]` : "Draw target: Grid Digitizing (Submission)";
+  }
+
+  function setDrawTarget(targetId) {
+    activeDrawTargetId = targetId || null;
+    updateDrawTargetLabel();
+    renderCustomLayers();
+    if (activeDrawTargetId) {
+      const target = customLayers.find((x) => x.id === activeDrawTargetId);
+      if (target) logStatus(`Active draw target set to vector layer "${target.name}".`);
+    } else {
+      logStatus("Active draw target set to Grid Digitizing (Submission).");
+    }
+  }
+
+  function applyLayerStyle(layer, color) {
+    if (typeof layer.setStyle === "function") {
+      layer.setStyle({ color, weight: 2.5, fillColor: color, fillOpacity: 0.2 });
+    } else if (typeof layer.setRadius === "function") {
+      layer.setStyle({ color, fillColor: color, fillOpacity: 0.9 });
+    }
+  }
+
+  function registerOrUpdateGridsLayerEntry(gridCount) {
+    const existing = document.getElementById("grids-layer-entry");
+    if (existing) existing.remove();
+
+    const list = document.getElementById("layersList");
+    const row = document.createElement("div");
+    row.id = "grids-layer-entry";
+    row.className = "layer-item";
+
+    const left = document.createElement("div");
+    left.className = "layer-left";
+
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.checked = gridsVisible;
+    chk.addEventListener("change", () => {
+      gridsVisible = chk.checked;
+      if (gridsVisible) {
+        if (!map.hasLayer(allGridsLayer)) map.addLayer(allGridsLayer);
+      } else {
+        if (map.hasLayer(allGridsLayer)) map.removeLayer(allGridsLayer);
+      }
+    });
+
+    const swatch = document.createElement("span");
+    swatch.className = "layer-swatch";
+    swatch.style.background = "#22c55e";
+
+    const title = document.createElement("span");
+    title.className = "layer-name";
+    title.textContent = gridCount > 0 ? `Task Grids (${gridCount})` : "Task Grids (Empty)";
+
+    left.appendChild(chk);
+    left.appendChild(swatch);
+    left.appendChild(title);
+
+    const actions = document.createElement("div");
+    actions.className = "layer-actions";
+
+    const zoomBtn = document.createElement("button");
+    zoomBtn.type = "button";
+    zoomBtn.className = "btn-secondary small-btn";
+    zoomBtn.textContent = "Zoom";
+    zoomBtn.addEventListener("click", () => {
+      const bounds = allGridsLayer.getBounds();
+      if (bounds && bounds.isValid()) map.fitBounds(bounds, { padding: [20, 20] });
+    });
+
+    actions.appendChild(zoomBtn);
+    row.appendChild(left);
+    row.appendChild(actions);
+    list.prepend(row);
+  }
+
+  function exportLayerGeoJSON(layerGroup, filenamePrefix) {
+    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(layerGroup.toGeoJSON(), null, 2));
+    const a = document.createElement("a");
+    a.href = dataStr;
+    a.download = `${filenamePrefix}_${new Date().toISOString().slice(0, 10)}.geojson`;
+    a.click();
+  }
+
+  function refreshShareSourceOptions() {
+    const sel = document.getElementById("shareSourceSelect");
+    if (!sel) return;
+    const prevVal = sel.value;
+    sel.innerHTML = `<option value="__current__">Current Drawn / Target Vector Layer</option>`;
+    customLayers
+      .filter((item) => typeof item.layer.toGeoJSON === "function")
+      .forEach((item) => {
+        const opt = document.createElement("option");
+        opt.value = item.id;
+        opt.textContent = `${item.name} [${item.type.toUpperCase()}]`;
+        sel.appendChild(opt);
+      });
+    if (Array.from(sel.options).some((o) => o.value === prevVal)) {
+      sel.value = prevVal;
+    }
+  }
+
+  function renderCustomLayers() {
+    const list = document.getElementById("layersList");
+    Array.from(list.querySelectorAll(".custom-layer-item")).forEach((el) => el.remove());
+
+    customLayers.forEach((item) => {
+      const isTarget = activeDrawTargetId === item.id;
+      const row = document.createElement("div");
+      row.className = "layer-item custom-layer-item" + (isTarget ? " target-active" : "");
+
+      const left = document.createElement("div");
+      left.className = "layer-left";
+
+      if (item.editable) {
+        const radio = document.createElement("input");
+        radio.type = "radio";
+        radio.name = "activeDrawTargetRadio";
+        radio.title = "Set as active drawing target";
+        radio.checked = isTarget;
+        radio.addEventListener("change", () => {
+          if (radio.checked) setDrawTarget(item.id);
+        });
+        left.appendChild(radio);
+      }
+
+      const chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.checked = item.visible;
+      chk.addEventListener("change", () => {
+        item.visible = chk.checked;
+        if (item.visible) {
+          if (!map.hasLayer(item.layer)) map.addLayer(item.layer);
+        } else {
+          if (map.hasLayer(item.layer)) map.removeLayer(item.layer);
+        }
+      });
+
+      const swatch = document.createElement("span");
+      swatch.className = "layer-swatch";
+      swatch.style.background = item.color || "#38bdf8";
+
+      const title = document.createElement("span");
+      title.className = "layer-name";
+      title.title = `${item.name} (${item.type.toUpperCase()})`;
+      title.textContent = `${item.name} [${item.type.toUpperCase()}]`;
+
+      left.appendChild(chk);
+      left.appendChild(swatch);
+      left.appendChild(title);
+
+      const actions = document.createElement("div");
+      actions.className = "layer-actions";
+
+      if (typeof item.layer.toGeoJSON === "function") {
+        const expBtn = document.createElement("button");
+        expBtn.type = "button";
+        expBtn.className = "btn-secondary small-btn";
+        expBtn.textContent = "GeoJSON";
+        expBtn.title = "Export this layer as GeoJSON";
+        expBtn.addEventListener("click", () => exportLayerGeoJSON(item.layer, item.name.replace(/\s+/g, "_")));
+        actions.appendChild(expBtn);
+      }
+
+      if (typeof item.layer.getBounds === "function") {
+        const zoomBtn = document.createElement("button");
+        zoomBtn.type = "button";
+        zoomBtn.className = "btn-secondary small-btn";
+        zoomBtn.textContent = "Zoom";
+        zoomBtn.addEventListener("click", () => {
+          const b = item.layer.getBounds();
+          if (b && b.isValid()) map.fitBounds(b, { padding: [20, 20] });
+        });
+        actions.appendChild(zoomBtn);
+      }
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn-danger small-btn";
+      delBtn.textContent = "×";
+      delBtn.title = "Remove layer";
+      delBtn.addEventListener("click", () => {
+        if (map.hasLayer(item.layer)) map.removeLayer(item.layer);
+        customLayers = customLayers.filter((x) => x.id !== item.id);
+        if (activeDrawTargetId === item.id) {
+          activeDrawTargetId = null;
+          updateDrawTargetLabel();
+        }
+        renderCustomLayers();
+        refreshShareSourceOptions();
+      });
+      actions.appendChild(delBtn);
+
+      row.appendChild(left);
+      row.appendChild(actions);
+      list.appendChild(row);
+    });
+
+    refreshShareSourceOptions();
+  }
+
+  /* Join Team + Live Presence + Team Chat */
+  let joinedMapperId = null;
+  let joinedTeamCode = null;
+  let onlineTeamMembers = [];
+  let localTeamLayers = [];
+  let localChatMessages = [];
+  let teamChannel = null;
+
+  function syncPresenceMembersFromChannel() {
+    if (!teamChannel || typeof teamChannel.presenceState !== "function") {
+      onlineTeamMembers = joinedMapperId ? [{ id: joinedMapperId, isSelf: true }] : [];
+      renderUsersList();
+      return;
+    }
+
+    const state = teamChannel.presenceState();
+    const mapByUser = new Map();
+
+    Object.values(state).forEach((presences) => {
+      if (!Array.isArray(presences)) return;
+      presences.forEach((p) => {
+        const uid = (p.mapper_id || "").trim();
+        if (!uid) return;
+        mapByUser.set(uid, {
+          id: uid,
+          isSelf: uid === joinedMapperId,
+          gridId: p.grid_id || null
+        });
+      });
+    });
+
+    if (joinedMapperId && !mapByUser.has(joinedMapperId)) {
+      mapByUser.set(joinedMapperId, { id: joinedMapperId, isSelf: true, gridId: currentGridId || null });
+    }
+
+    onlineTeamMembers = Array.from(mapByUser.values());
+    renderUsersList();
+  }
+
+  function renderUsersList() {
+    const list = document.getElementById("usersList");
+    if (!list) return;
+
+    if (!joinedTeamCode || !joinedMapperId) {
+      list.innerHTML = `<div class="empty-hint">Click "Join Team" with a Team ID to see live members in your team.</div>`;
+      return;
+    }
+
+    if (onlineTeamMembers.length === 0) {
+      list.innerHTML = `<div class="empty-hint">No active members in "${joinedTeamCode}" yet.</div>`;
+      return;
+    }
+
+    list.innerHTML = "";
+    onlineTeamMembers.forEach((m) => {
+      const row = document.createElement("div");
+      row.className = "user-item";
+
+      const left = document.createElement("div");
+      left.className = "layer-left";
+
+      const dot = document.createElement("span");
+      dot.className = "layer-swatch";
+      dot.style.borderRadius = "50%";
+      dot.style.background = m.isSelf ? "#38bdf8" : "#22c55e";
+
+      const label = document.createElement("span");
+      label.className = "layer-name";
+      const gridPart = m.gridId ? ` · ${m.gridId}` : "";
+      label.textContent = m.isSelf ? `${m.id} (you${gridPart})` : `${m.id} (online${gridPart})`;
+
+      left.appendChild(dot);
+      left.appendChild(label);
+
+      const actions = document.createElement("div");
+      actions.className = "layer-actions";
+
+      if (!m.isSelf) {
+        const pushBtn = document.createElement("button");
+        pushBtn.type = "button";
+        pushBtn.className = "btn-primary small-btn";
+        pushBtn.textContent = "Add Layer";
+        pushBtn.title = `Push selected layer onto ${m.id}'s map`;
+        pushBtn.addEventListener("click", () => pushLayerToUser(m.id));
+        actions.appendChild(pushBtn);
+      }
+
+      row.appendChild(left);
+      row.appendChild(actions);
+      list.appendChild(row);
+    });
+  }
+
+  async function joinTeam() {
+    const mapperId = (document.getElementById("mapperId").value || "").trim();
+    const teamCode = getTeamCodeInput();
+
+    if (!mapperId) return logStatus("Enter your Name / ID first.");
+    if (!teamCode) return logStatus("Enter a Team ID to join.");
+
+    clearSessionGridSelection();
+
+    if (teamChannel && supabaseClient) {
+      await supabaseClient.removeChannel(teamChannel);
+      teamChannel = null;
+    }
+
+    joinedMapperId = mapperId;
+    joinedTeamCode = teamCode;
+    onlineTeamMembers = [{ id: mapperId, isSelf: true, gridId: null }];
+    updateTeamBadge();
+    renderUsersList();
+    renderChatMessages();
+
+    if (!supabaseClient) {
+      return logStatus(`Joined team "${teamCode}" locally as ${mapperId} (Supabase client unavailable).`);
+    }
+
+    const { data: chatRows, error: chatErr } = await supabaseClient
+      .from("team_chat")
+      .select("id, team_code, sender_id, grid_id, message, created_at")
+      .eq("team_code", teamCode)
+      .order("created_at", { ascending: true })
+      .limit(50);
+
+    if (!chatErr && Array.isArray(chatRows)) {
+      chatRows.forEach((r) => {
+        pushChatMessageToUI({
+          id: "db_chat_" + r.id,
+          teamCode: r.team_code,
+          senderId: r.sender_id,
+          gridId: r.grid_id,
+          text: r.message,
+          createdAt: r.created_at
+        });
+      });
+    }
+
+    teamChannel = supabaseClient.channel(`team_room_${teamCode}`, {
+      config: { presence: { key: mapperId } }
+    });
+
+    teamChannel
+      .on("presence", { event: "sync" }, () => {
+        syncPresenceMembersFromChannel();
+      })
+      .on("presence", { event: "join" }, ({ newPresences }) => {
+        syncPresenceMembersFromChannel();
+        if (Array.isArray(newPresences)) {
+          newPresences.forEach((p) => {
+            if (p.mapper_id && p.mapper_id !== joinedMapperId) {
+              logStatus(`${p.mapper_id} joined team "${teamCode}".`);
+            }
+          });
+        }
+      })
+      .on("presence", { event: "leave" }, ({ leftPresences }) => {
+        syncPresenceMembersFromChannel();
+        if (Array.isArray(leftPresences)) {
+          leftPresences.forEach((p) => {
+            if (p.mapper_id && p.mapper_id !== joinedMapperId) {
+              logStatus(`${p.mapper_id} left team "${teamCode}".`);
+            }
+          });
+        }
+      })
+      .on("broadcast", { event: "feature_finished" }, ({ payload }) => {
+        if (!payload || payload.team_code !== joinedTeamCode || payload.from_user === joinedMapperId) return;
+        appendTeammateFeatureToLayer(
+          payload.from_user,
+          payload.layer_name || "Live Team Work",
+          payload.color || "#38bdf8",
+          payload.feature
+        );
+        logStatus(`Live update: ${payload.from_user} finished a feature in "${joinedTeamCode}".`);
+      })
+      .on("broadcast", { event: "layer_shared" }, ({ payload }) => {
+        if (!payload || payload.team_code !== joinedTeamCode || payload.from_user === joinedMapperId) return;
+        if (payload.to_user && payload.to_user !== joinedMapperId) return;
+        mountSharedLayerOnMap(
+          payload.from_user,
+          payload.layer_name || "Shared Layer",
+          payload.color || "#38bdf8",
+          payload.geojson,
+          payload.id
+        );
+        logStatus(`Received shared layer "${payload.layer_name}" from ${payload.from_user}.`);
+      })
+      .on("broadcast", { event: "team_chat" }, ({ payload }) => {
+        if (!payload || payload.teamCode !== joinedTeamCode || payload.senderId === joinedMapperId) return;
+        pushChatMessageToUI(payload);
+      })
+      .subscribe(async (status) => {
+        if (status === "SUBSCRIBED") {
+          await teamChannel.track({
+            mapper_id: joinedMapperId,
+            team_code: joinedTeamCode,
+            grid_id: null,
+            joined_at: new Date().toISOString()
+          });
+          syncPresenceMembersFromChannel();
+          logStatus(`Joined team "${teamCode}" as ${mapperId}. Showing live team members.`);
+        }
+      });
+  }
+
+  async function leaveTeam() {
+    clearSessionGridSelection();
+    if (teamChannel && supabaseClient) {
+      await teamChannel.untrack();
+      await supabaseClient.removeChannel(teamChannel);
+      teamChannel = null;
+    }
+    const prevTeam = joinedTeamCode;
+    joinedMapperId = null;
+    joinedTeamCode = null;
+    onlineTeamMembers = [];
+    updateTeamBadge();
+    renderUsersList();
+    renderChatMessages();
+    if (prevTeam) {
+      logStatus(`Left team "${prevTeam}".`);
+    }
+  }
+
+  window.addEventListener("beforeunload", () => {
+    if (teamChannel && supabaseClient) {
+      teamChannel.untrack();
+    }
+  });
+
+  function appendTeammateFeatureToLayer(fromUser, layerName, color, featureGeoJson) {
+    const groupTitle = joinedTeamCode
+      ? `${layerName} [${joinedTeamCode} · ${fromUser}]`
+      : `${layerName} [from ${fromUser}]`;
+
+    let existing = customLayers.find((c) => c.name === groupTitle && c.type === "team");
+    if (!existing) {
+      const fg = new L.FeatureGroup().addTo(map);
+      const id = addLayerToRegistry({
+        name: groupTitle,
+        type: "team",
+        color: color || "#38bdf8",
+        layer: fg,
+        editable: false
+      });
+      existing = customLayers.find((c) => c.id === id);
+    }
+
+    const subLayer = styleGeoJsonLayer(featureGeoJson, color || "#38bdf8");
+    subLayer.addTo(existing.layer);
+  }
+
+  function mountSharedLayerOnMap(fromUser, layerName, color, geojsonData, recordId = null) {
+    const alreadyMounted = recordId && customLayers.some((c) => c.shareRecordId === recordId);
+    if (alreadyMounted) return false;
+
+    const displayName = `${layerName} (from ${fromUser})`;
+    const gjLayer = styleGeoJsonLayer(geojsonData, color || "#38bdf8").addTo(map);
+    const id = addLayerToRegistry({
+      name: displayName,
+      type: "shared",
+      color: color || "#38bdf8",
+      layer: gjLayer,
+      editable: false
+    });
+    const entry = customLayers.find((c) => c.id === id);
+    if (entry && recordId) entry.shareRecordId = recordId;
+    return true;
+  }
+
+  function getSelectedShareLayerPayload() {
+    const selVal = document.getElementById("shareSourceSelect").value;
+    if (selVal && selVal !== "__current__") {
+      const found = customLayers.find((item) => item.id === selVal);
+      if (!found || typeof found.layer.toGeoJSON !== "function") {
+        return { error: "Selected layer cannot be exported as GeoJSON." };
+      }
+      const gj = found.layer.toGeoJSON();
+      if (!gj.features || gj.features.length === 0) {
+        return { error: `Layer "${found.name}" has no features to share.` };
+      }
+      return { layerName: found.name, color: found.color || "#38bdf8", geojson: gj };
+    }
+
+    if (activeDrawTargetId) {
+      const target = customLayers.find((item) => item.id === activeDrawTargetId);
+      if (target && typeof target.layer.toGeoJSON === "function") {
+        const gj = target.layer.toGeoJSON();
+        if (gj.features && gj.features.length > 0) {
+          return { layerName: target.name, color: target.color || "#38bdf8", geojson: gj };
+        }
+      }
+    }
+
+    const drawnGj = drawnItems.toGeoJSON();
+    if (!drawnGj.features || drawnGj.features.length === 0) {
+      return { error: "Draw at least one feature or pick a non-empty vector/GeoJSON layer first." };
+    }
+    return { layerName: `${currentGridId || "Digitized"} Layer`, color: "#38bdf8", geojson: drawnGj };
+  }
+
+  async function pushCompletedFeatureToTeam(layer, targetItem) {
+    const autoPush = document.getElementById("autoPushTeamCheckbox")?.checked;
+    if (!autoPush || !joinedTeamCode || !joinedMapperId) return;
+
+    const featGeoJson = layer.toGeoJSON();
+    const layerName = targetItem ? targetItem.name : (currentGridId || "Grid Work");
+    const color = targetItem ? targetItem.color : "#38bdf8";
+
+    if (teamChannel) {
+      await teamChannel.send({
+        type: "broadcast",
+        event: "feature_finished",
+        payload: {
+          team_code: joinedTeamCode,
+          from_user: joinedMapperId,
+          layer_name: layerName,
+          color,
+          feature: featGeoJson
+        }
+      });
+    }
+
+    if (supabaseClient) {
+      await supabaseClient.from("team_layers").insert({
+        team_code: joinedTeamCode,
+        from_user: joinedMapperId,
+        to_user: null,
+        layer_name: layerName,
+        color,
+        geojson: { type: "FeatureCollection", features: [featGeoJson] }
+      });
+    }
+  }
+
+  async function pushLayerToUser(targetUserId) {
+    if (!joinedMapperId || !joinedTeamCode) {
+      return logStatus('Click "Join Team" first.');
+    }
+    if (joinedMapperId === targetUserId) {
+      return logStatus("Choose another active teammate to push a layer onto their map.");
+    }
+
+    const payload = getSelectedShareLayerPayload();
+    if (payload.error) {
+      return logStatus(payload.error);
+    }
+
+    const recordId = "local_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
+
+    localTeamLayers.push({
+      id: recordId,
+      teamCode: joinedTeamCode,
+      fromUser: joinedMapperId,
+      toUser: targetUserId,
+      layerName: payload.layerName,
+      color: payload.color,
+      geojson: payload.geojson
+    });
+
+    if (teamChannel) {
+      await teamChannel.send({
+        type: "broadcast",
+        event: "layer_shared",
+        payload: {
+          id: recordId,
+          team_code: joinedTeamCode,
+          from_user: joinedMapperId,
+          to_user: targetUserId,
+          layer_name: payload.layerName,
+          color: payload.color,
+          geojson: payload.geojson
+        }
+      });
+    }
+
+    if (supabaseClient) {
+      await supabaseClient.from("team_layers").insert({
+        team_code: joinedTeamCode,
+        from_user: joinedMapperId,
+        to_user: targetUserId,
+        layer_name: payload.layerName,
+        color: payload.color,
+        geojson: payload.geojson
+      });
+    }
+
+    logStatus(`Pushed layer "${payload.layerName}" (${payload.geojson.features.length} features) to ${targetUserId}.`);
+  }
+
+  async function syncTeamLayersNow() {
+    if (!joinedMapperId || !joinedTeamCode) {
+      return logStatus('Click "Join Team" first to sync your team\'s layers.');
+    }
+
+    let addedCount = 0;
+
+    localTeamLayers
+      .filter((item) => item.teamCode === joinedTeamCode && (!item.toUser || item.toUser === joinedMapperId) && item.fromUser !== joinedMapperId)
+      .forEach((item) => {
+        if (mountSharedLayerOnMap(item.fromUser, item.layerName, item.color, item.geojson, item.id)) {
+          addedCount += 1;
+        }
+      });
+
+    if (supabaseClient) {
+      const { data, error } = await supabaseClient
+        .from("team_layers")
+        .select("id, team_code, from_user, to_user, layer_name, color, geojson")
+        .eq("team_code", joinedTeamCode);
+
+      if (!error && Array.isArray(data)) {
+        data.forEach((row) => {
+          if (row.from_user && row.from_user !== joinedMapperId) {
+            if (!row.to_user || row.to_user === joinedMapperId) {
+              if (row.geojson && mountSharedLayerOnMap(row.from_user, row.layer_name || "Team Layer", row.color, row.geojson, row.id)) {
+                addedCount += 1;
+              }
+            }
+          }
+        });
+      }
+    }
+
+    if (addedCount > 0) {
+      logStatus(`Synced ${addedCount} team layer(s) onto your map.`);
+    } else {
+      logStatus(`No new team layers in "${joinedTeamCode}" right now.`);
+    }
+  }
+
+  function renderChatMessages() {
+    const box = document.getElementById("chatMessages");
+    if (!box) return;
+    if (!joinedTeamCode || !joinedMapperId) {
+      box.innerHTML = `<div class="empty-hint">Join a team above to chat with active teammates.</div>`;
+      return;
+    }
+
+    const msgs = localChatMessages.filter((m) => m.teamCode === joinedTeamCode);
+    if (msgs.length === 0) {
+      box.innerHTML = `<div class="empty-hint">No messages in "${joinedTeamCode}" yet.</div>`;
+      return;
+    }
+
+    box.innerHTML = "";
+    msgs.forEach((m) => {
+      const div = document.createElement("div");
+      div.className = "chat-msg";
+      const gridSpan = m.gridId ? `<span class="chat-grid-tag">[${m.gridId}]</span>` : "";
+      div.innerHTML = `<div class="chat-meta">${m.senderId}${gridSpan}</div><div>${m.text}</div>`;
+      box.appendChild(div);
+    });
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function pushChatMessageToUI(msgObj) {
+    if (!msgObj || !msgObj.teamCode || !msgObj.text) return;
+    if (msgObj.id && localChatMessages.some((m) => m.id === msgObj.id)) return;
+    localChatMessages.push(msgObj);
+    renderChatMessages();
+  }
+
+  async function sendTeamChatMessage() {
+    if (!joinedMapperId || !joinedTeamCode) {
+      return logStatus('Click "Join Team" first to send team chat messages.');
+    }
+
+    const input = document.getElementById("chatInput");
+    const text = input.value.trim();
+    if (!text) return;
+
+    const msgObj = {
+      id: "msg_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+      teamCode: joinedTeamCode,
+      senderId: joinedMapperId,
+      gridId: currentGridId || null,
+      text,
+      createdAt: new Date().toISOString()
+    };
+
+    input.value = "";
+    pushChatMessageToUI(msgObj);
+
+    if (teamChannel) {
+      await teamChannel.send({
+        type: "broadcast",
+        event: "team_chat",
+        payload: msgObj
+      });
+    }
+
+    if (supabaseClient) {
+      await supabaseClient.from("team_chat").insert({
+        team_code: joinedTeamCode,
+        sender_id: joinedMapperId,
+        grid_id: currentGridId || null,
+        message: text
+      });
+    }
+  }
+
+  function addLayerToRegistry({ name, type, color, layer, editable = false, zoomToLayer = false }) {
+    const id = type + "_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
+    customLayers.push({
+      id,
+      name,
+      type,
+      color,
+      visible: true,
+      editable,
+      layer
+    });
+    if (editable) {
+      activeDrawTargetId = id;
+      updateDrawTargetLabel();
+    }
+    renderCustomLayers();
+    if (zoomToLayer && typeof layer.getBounds === "function") {
+      const b = layer.getBounds();
+      if (b && b.isValid()) map.fitBounds(b, { padding: [20, 20] });
+    }
+    return id;
+  }
+
+  function openCreateVectorModal() {
+    hideAllDialogs();
+    document.getElementById("newVectorName").value = "";
+    document.getElementById("newVectorColor").value = "#38bdf8";
+    document.getElementById("create-vector-modal").style.display = "block";
+  }
+
+  function closeCreateVectorModal() {
+    document.getElementById("create-vector-modal").style.display = "none";
+  }
+
+  function confirmCreateVectorLayer() {
+    const rawName = document.getElementById("newVectorName").value.trim();
+    const color = document.getElementById("newVectorColor").value || "#38bdf8";
+    const name = rawName || `Vector Layer ${customLayers.filter((l) => l.editable).length + 1}`;
+    const vecGroup = new L.FeatureGroup().addTo(map);
+
+    addLayerToRegistry({
+      name,
+      type: "vector",
+      color,
+      layer: vecGroup,
+      editable: true
+    });
+    closeCreateVectorModal();
+    setActiveShapeTool("polygon");
+    applyCursorMode("draw", false);
+    logStatus(`Created editable vector layer "${name}" and opened DRAW toolbar. Click points, then right-click or click Finish.`);
+  }
+
+  function openDigitizeUploadModal() {
+    hideAllDialogs();
+    document.getElementById("digitizeLayerName").value = "";
+    document.getElementById("digitizeLayerColor").value = "#22c55e";
+    document.getElementById("digitizeFileInput").value = "";
+    document.getElementById("digitizeTextInput").value = "";
+    document.getElementById("stageForGridSubmitCheckbox").checked = true;
+    document.getElementById("digitize-upload-modal").style.display = "block";
+  }
+
+  function closeDigitizeUploadModal() {
+    document.getElementById("digitize-upload-modal").style.display = "none";
+  }
+
+  document.getElementById("digitizeFileInput").addEventListener("change", (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    if (!document.getElementById("digitizeLayerName").value.trim()) {
+      document.getElementById("digitizeLayerName").value = file.name.replace(/\.(geojson|json)$/i, "");
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      document.getElementById("digitizeTextInput").value = String(reader.result || "");
+    };
+    reader.readAsText(file);
+  });
+
+  function confirmDigitizeUploadLayer() {
+    const rawName = document.getElementById("digitizeLayerName").value.trim();
+    const color = document.getElementById("digitizeLayerColor").value || "#22c55e";
+    const rawText = document.getElementById("digitizeTextInput").value.trim();
+    const stageForGrid = Boolean(document.getElementById("stageForGridSubmitCheckbox").checked);
+
+    if (!rawText) {
+      return logStatus("Choose a GeoJSON/JSON file or paste GeoJSON features first.");
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch (err) {
+      return logStatus("Invalid GeoJSON file: " + err.message);
+    }
+
+    const editGroup = new L.FeatureGroup().addTo(map);
+    const loadedLayer = styleGeoJsonLayer(parsed, color);
+    let importedCount = 0;
+
+    loadedLayer.eachLayer((sub) => {
+      applyLayerStyle(sub, color);
+      sub.addTo(editGroup);
+      importedCount += 1;
+
+      if (stageForGrid && typeof sub.toGeoJSON === "function") {
+        const clone = L.geoJSON(sub.toGeoJSON());
+        clone.eachLayer((c) => c.addTo(drawnItems));
+      }
+    });
+
+    if (importedCount === 0) {
+      map.removeLayer(editGroup);
+      return logStatus("No valid map features found in the uploaded file.");
+    }
+
+    const name = rawName || `Digitize ${customLayers.filter((l) => l.editable).length + 1}`;
+    addLayerToRegistry({
+      name,
+      type: "vector",
+      color,
+      layer: editGroup,
+      editable: true,
+      zoomToLayer: true
+    });
+
+    closeDigitizeUploadModal();
+    setActiveShapeTool("polygon");
+    applyCursorMode("draw", false);
+    const stagedNote = stageForGrid ? " Staged for grid submission." : "";
+    logStatus(`Loaded ${importedCount} feature(s) into editable layer "${name}".${stagedNote}`);
+  }
+
+  function styleGeoJsonLayer(parsed, color) {
+    return L.geoJSON(parsed, {
+      style: { color: color, weight: 2.5, fillColor: color, fillOpacity: 0.15 },
+      pointToLayer: (feat, latlng) => L.circleMarker(latlng, {
+        radius: 6, color: color, fillColor: color, fillOpacity: 0.85
+      }),
+      onEachFeature: (feat, lyr) => {
+        if (feat && feat.properties && Object.keys(feat.properties).length > 0) {
+          const rows = Object.entries(feat.properties)
+            .slice(0, 10)
+            .map(([k, v]) => `<b>${k}:</b> ${v}`)
+            .join("<br>");
+          lyr.bindPopup(rows);
+        }
+      }
+    });
+  }
+
+  function openAddGeojsonModal() {
+    hideAllDialogs();
+    document.getElementById("geojsonLayerName").value = "";
+    document.getElementById("geojsonTextInput").value = "";
+    document.getElementById("geojsonFileInput").value = "";
+    document.getElementById("geojson-modal").style.display = "block";
+  }
+
+  function closeAddGeojsonModal() {
+    document.getElementById("geojson-modal").style.display = "none";
+  }
+
+  document.getElementById("geojsonFileInput").addEventListener("change", (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    if (!document.getElementById("geojsonLayerName").value.trim()) {
+      document.getElementById("geojsonLayerName").value = file.name.replace(/\.(geojson|json)$/i, "");
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      document.getElementById("geojsonTextInput").value = String(reader.result || "");
+    };
+    reader.readAsText(file);
+  });
+
+  function confirmAddGeojsonLayer() {
+    const rawName = document.getElementById("geojsonLayerName").value.trim();
+    const color = document.getElementById("geojsonLayerColor").value || "#f59e0b";
+    const rawText = document.getElementById("geojsonTextInput").value.trim();
+
+    if (!rawText) {
+      return logStatus("Upload a GeoJSON file or paste GeoJSON text first.");
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch (err) {
+      return logStatus("Invalid GeoJSON: " + err.message);
+    }
+
+    const gjLayer = styleGeoJsonLayer(parsed, color).addTo(map);
+    const name = rawName || `GeoJSON ${customLayers.length + 1}`;
+    addLayerToRegistry({ name, type: "geojson", color, layer: gjLayer, zoomToLayer: true });
+    closeAddGeojsonModal();
+    logStatus(`Added GeoJSON layer "${name}".`);
+  }
+
+  function openAddTileModal() {
+    hideAllDialogs();
+    document.getElementById("tileLayerName").value = "";
+    document.getElementById("tileLayerUrl").value = "";
+    document.getElementById("tileLayerOpacity").value = "0.85";
+    document.getElementById("tile-modal").style.display = "block";
+  }
+
+  function closeAddTileModal() {
+    document.getElementById("tile-modal").style.display = "none";
+  }
+
+  function confirmAddTileLayer() {
+    const rawName = document.getElementById("tileLayerName").value.trim();
+    const url = document.getElementById("tileLayerUrl").value.trim();
+    const opacityVal = parseFloat(document.getElementById("tileLayerOpacity").value);
+    const opacity = Number.isFinite(opacityVal) ? Math.min(1, Math.max(0.1, opacityVal)) : 0.85;
+
+    if (!url || !url.includes("{z}") || !url.includes("{x}") || !url.includes("{y}")) {
+      return logStatus("Enter a valid XYZ tile URL containing {z}, {x}, and {y}.");
+    }
+
+    const tileOverlay = L.tileLayer(url, {
+      maxNativeZoom: 19,
+      maxZoom: 21,
+      opacity,
+      attribution: rawName || "Custom Tile Layer"
+    }).addTo(map);
+
+    const name = rawName || `Tile ${customLayers.length + 1}`;
+    addLayerToRegistry({ name, type: "xyz", color: "#38bdf8", layer: tileOverlay });
+    closeAddTileModal();
+    logStatus(`Added XYZ tile layer "${name}".`);
+  }
+
+  function openAddWmsModal() {
+    hideAllDialogs();
+    document.getElementById("wmsLayerName").value = "";
+    document.getElementById("wmsBaseUrl").value = "";
+    document.getElementById("wmsLayersParam").value = "";
+    document.getElementById("wmsOpacity").value = "0.8";
+    document.getElementById("wms-modal").style.display = "block";
+  }
+
+  function closeAddWmsModal() {
+    document.getElementById("wms-modal").style.display = "none";
+  }
+
+  function confirmAddWmsLayer() {
+    const rawName = document.getElementById("wmsLayerName").value.trim();
+    const baseUrl = document.getElementById("wmsBaseUrl").value.trim();
+    const layersParam = document.getElementById("wmsLayersParam").value.trim();
+    const format = document.getElementById("wmsFormat").value || "image/png";
+    const opacityVal = parseFloat(document.getElementById("wmsOpacity").value);
+    const opacity = Number.isFinite(opacityVal) ? Math.min(1, Math.max(0.1, opacityVal)) : 0.8;
+
+    if (!baseUrl || !layersParam) {
+      return logStatus("Enter both a WMS Base URL and at least one WMS Layer Name (LAYERS).");
+    }
+
+    const wmsOverlay = L.tileLayer.wms(baseUrl, {
+      layers: layersParam,
+      format: format,
+      transparent: format === "image/png",
+      opacity: opacity,
+      maxZoom: 21,
+      attribution: rawName || "WMS Layer"
+    }).addTo(map);
+
+    const name = rawName || layersParam;
+    addLayerToRegistry({ name, type: "wms", color: "#10b981", layer: wmsOverlay });
+    closeAddWmsModal();
+    logStatus(`Added WMS layer "${name}" (${layersParam}).`);
+  }
+
+  function openAddWfsModal() {
+    hideAllDialogs();
+    document.getElementById("wfsLayerName").value = "";
+    document.getElementById("wfsBaseUrl").value = "";
+    document.getElementById("wfsTypeName").value = "";
+    document.getElementById("wfsColor").value = "#a855f7";
+    document.getElementById("wfs-modal").style.display = "block";
+  }
+
+  function closeAddWfsModal() {
+    document.getElementById("wfs-modal").style.display = "none";
+  }
+
+  async function confirmAddWfsLayer() {
+    const rawName = document.getElementById("wfsLayerName").value.trim();
+    const baseUrl = document.getElementById("wfsBaseUrl").value.trim();
+    const typeName = document.getElementById("wfsTypeName").value.trim();
+    const version = document.getElementById("wfsVersion").value || "2.0.0";
+    const color = document.getElementById("wfsColor").value || "#a855f7";
+
+    if (!baseUrl || !typeName) {
+      return logStatus("Enter both a WFS Base URL and Feature Type Name.");
+    }
+
+    const sep = baseUrl.includes("?") ? "&" : "?";
+    const typeParam = version.startsWith("2.") ? "typeNames" : "typeName";
+    const wfsUrl = `${baseUrl}${sep}service=WFS&version=${encodeURIComponent(version)}&request=GetFeature&${typeParam}=${encodeURIComponent(typeName)}&outputFormat=${encodeURIComponent("application/json")}`;
+
+    logStatus(`Loading WFS features from ${typeName}...`);
+    try {
+      const resp = await fetch(wfsUrl);
+      if (!resp.ok) {
+        return logStatus(`WFS HTTP error (${resp.status}). Check URL and server status.`);
+      }
+      const geojsonData = await resp.json();
+      if (!geojsonData || (!geojsonData.type && !Array.isArray(geojsonData.features))) {
+        return logStatus("WFS response did not return valid GeoJSON features.");
+      }
+
+      const wfsLayer = styleGeoJsonLayer(geojsonData, color).addTo(map);
+      const name = rawName || typeName;
+      addLayerToRegistry({ name, type: "wfs", color, layer: wfsLayer, zoomToLayer: true });
+      closeAddWfsModal();
+      const count = Array.isArray(geojsonData.features) ? geojsonData.features.length : 0;
+      logStatus(`Loaded WFS layer "${name}" (${count} features).`);
+    } catch (err) {
+      logStatus(`WFS fetch failed (likely CORS or invalid endpoint): ${err.message}`);
+    }
+  }
+
+  function getMapperId() {
+    const id = document.getElementById("mapperId").value.trim();
+    if (!id) {
+      logStatus("Please enter your Name / ID first.");
+      return null;
+    }
+    return id;
+  }
+
+  function setGridModeUI(active) {
+    inGridMode = active;
+    const btn = document.getElementById("gridModeBtn");
+    btn.classList.toggle("active", active);
+    btn.innerText = active ? "Grid Mode: ON (Click Green Grid)" : "Grid Mode: OFF (Click to Enter)";
+    syncGridTooltipsVisibility();
+  }
+
+  async function releasePreviousGridIfNeeded(mapperId, nextGridId) {
+    if (!currentGridId || currentGridId === nextGridId) return;
+    const prevGrid = currentGridId;
+    localGridHistory.set(prevGrid, mapperId);
+
+    if (!supabaseClient) return;
+    try {
+      const { error } = await supabaseClient.rpc("release_grid_lock", {
+        p_grid_id: prevGrid,
+        p_mapper_id: mapperId
+      });
+      if (error) {
+        console.warn("release_grid_lock RPC warning:", error.message);
+      }
+    } catch (err) {
+      console.warn("release_grid_lock RPC exception:", err);
+    }
+  }
+
+  async function toggleGridMode() {
+    const mapperId = getMapperId();
+    if (!mapperId) return;
+
+    if (!supabaseClient) {
+      return logStatus("Supabase client failed to load. Check internet access to CDN.");
+    }
+
+    if (inGridMode) {
+      pickingCorners = false;
+      pickedCorners = [];
+      cornerMarkers.clearLayers();
+      await supabaseClient.rpc("exit_grid_mode", { p_mapper_id: mapperId });
+      setGridModeUI(false);
+      logStatus("Exited Grid Mode.");
+      return;
+    }
+
+    clearSessionGridSelection();
+    try {
+      await supabaseClient.rpc("release_user_stale_locks", { p_mapper_id: mapperId });
+    } catch (_) {}
+
+    logStatus(`Entering Grid Mode as ${mapperId}...`);
+    const { data, error } = await supabaseClient.rpc("enter_grid_mode", { p_mapper_id: mapperId });
+    if (error) {
+      return logStatus("Supabase RPC error: " + error.message);
+    }
+
+    const res = Array.isArray(data) ? data[0] : data;
+    if (!res) {
+      return logStatus("No response from enter_grid_mode. Check SQL function in Supabase.");
+    }
+    if (!res.allowed) {
+      return logStatus(`Wait for ${res.active_user || "another user"} to finish selecting a grid.`);
+    }
+
+    setGridModeUI(true);
+    await refreshAllGrids();
+
+    if ((res.grid_count || 0) === 0) {
+      hideAllDialogs();
+      document.getElementById("modal-backdrop").style.display = "block";
+      logStatus("No grids yet. Choose rows/columns and click 4 corners on the map.");
+    } else {
+      logStatus('Grid Mode ON: Click any GREEN grid to lock it, or click "Create 4-Corner Grid".');
+    }
+  }
+
+  function openGridCreationDialog() {
+    const mapperId = getMapperId();
+    if (!mapperId) return;
+    if (!inGridMode) {
+      logStatus('Turn "Grid Mode: ON" first, then click "Create 4-Corner Grid".');
+      return;
+    }
+    hideAllDialogs();
+    document.getElementById("modal-backdrop").style.display = "block";
+  }
+
+  function startCornerPickingFromDialog() {
+    cornerRows = parseInt(document.getElementById("dialogRows").value, 10) || 3;
+    cornerCols = parseInt(document.getElementById("dialogCols").value, 10) || 3;
+    document.getElementById("modal-backdrop").style.display = "none";
+    pickingCorners = true;
+    pickedCorners = [];
+    cornerMarkers.clearLayers();
+    syncGridTooltipsVisibility();
+    logStatus(`Click 4 corners on the map to create a ${cornerRows}x${cornerCols} grid (0 / 4 picked).`);
+  }
+
+  async function cancelGridCreationDialog() {
+    document.getElementById("modal-backdrop").style.display = "none";
+    const mapperId = getMapperId();
+    if (mapperId && supabaseClient) {
+      await supabaseClient.rpc("exit_grid_mode", { p_mapper_id: mapperId });
+    }
+    setGridModeUI(false);
+    logStatus("Cancelled grid creation.");
+  }
+
+  async function clearAllGrids() {
+    if (!supabaseClient) return logStatus("Supabase client not loaded.");
+    const ok = window.confirm("Clear ALL grids and digitized features from the database?");
+    if (!ok) return;
+
+    logStatus("Clearing all grids...");
+    const { error } = await supabaseClient.rpc("clear_all_grids");
+    if (error) return logStatus("Error clearing grids: " + error.message);
+
+    pickingCorners = false;
+    pickedCorners = [];
+    cornerMarkers.clearLayers();
+    localGridHistory.clear();
+    clearSessionGridSelection();
+    activeHighlightLayer = null;
+    setGridModeUI(false);
+    allGridsLayer.clearLayers();
+    registerOrUpdateGridsLayerEntry(0);
+    logStatus('All grids cleared. Click "Grid Mode: OFF" to create a new 4-corner grid.');
+  }
+
+  function handleCreatedFeatureLayer(layer) {
+    const senderId = joinedMapperId || document.getElementById("mapperId").value.trim() || "anonymous";
+    const teamCode = joinedTeamCode || getTeamCodeInput() || null;
+
+    layer.feature = layer.feature || { type: "Feature", properties: {} };
+    layer.feature.properties.created_by = senderId;
+    layer.feature.properties.team_code = teamCode;
+    layer.feature.properties.grid_id = currentGridId || null;
+
+    if (activeDrawTargetId) {
+      const target = customLayers.find((x) => x.id === activeDrawTargetId);
+      if (target) {
+        applyLayerStyle(layer, target.color);
+        layer.addTo(target.layer);
+        logStatus(`Added feature to "${target.name}" (${target.layer.getLayers().length} features).`);
+        pushCompletedFeatureToTeam(layer, target);
+        return;
+      }
+    }
+
+    layer.addTo(drawnItems);
+    logStatus(`Added feature. Features drawn: ${drawnItems.getLayers().length}`);
+    pushCompletedFeatureToTeam(layer, null);
+  }
+
+  map.on("click", async (e) => {
+    if (pickingCorners) {
+      pickedCorners.push([e.latlng.lng, e.latlng.lat]);
+      L.circleMarker(e.latlng, { radius: 6, color: "#f59e0b", fillColor: "#fbbf24", fillOpacity: 0.95 }).addTo(cornerMarkers);
+      logStatus(`4-Corner Grid Creation: ${pickedCorners.length} / 4 corners picked.`);
+
+      if (pickedCorners.length === 4) {
+        const mapperId = getMapperId();
+        const center = pickedCorners.reduce((acc, p) => [acc[0] + p[0] / 4, acc[1] + p[1] / 4], [0, 0]);
+        const sorted = [...pickedCorners].sort((a, b) =>
+          Math.atan2(a[1] - center[1], a[0] - center[0]) - Math.atan2(b[1] - center[1], b[0] - center[0])
+        );
+        sorted.push(sorted[0]);
+
+        const polyGeoJSON = JSON.stringify({ type: "Polygon", coordinates: [sorted] });
+        const { data, error } = await supabaseClient.rpc("create_grids_from_corners", {
+          p_mapper_id: mapperId,
+          p_geojson_poly: polyGeoJSON,
+          p_rows: cornerRows,
+          p_cols: cornerCols
+        });
+
+        pickingCorners = false;
+        pickedCorners = [];
+        cornerMarkers.clearLayers();
+        syncGridTooltipsVisibility();
+
+        if (error) return logStatus("Error creating grids: " + error.message);
+        logStatus(`Created ${data} grids! Click a GREEN grid cell to lock and enter it.`);
+        await refreshAllGrids();
+      }
+      return;
+    }
+
+    if (cursorMode === "draw") {
+      if (activeShapeType === "point") {
+        const ptMarker = L.circleMarker(e.latlng, {
+          radius: 6,
+          color: "#ffffff",
+          weight: 1.5,
+          fillColor: "#22c55e",
+          fillOpacity: 0.95
+        });
+        handleCreatedFeatureLayer(ptMarker);
+        return;
+      }
+
+      sketchPoints.push(e.latlng);
+      redrawSketchPreview();
+      if (activeShapeType === "rectangle" && sketchPoints.length === 2) {
+        finalizeSketchShape(true);
+      } else {
+        logStatus(`Drawing ${activeShapeType}: ${sketchPoints.length} point(s) placed. Right-click or click Finish.`);
+      }
+    }
+  });
+
+  map.on("contextmenu", (e) => {
+    if (cursorMode !== "draw") return;
+    if (e.originalEvent) e.originalEvent.preventDefault();
+    if (activeShapeType === "polygon" || activeShapeType === "line") {
+      finalizeSketchShape(true);
+    }
+  });
+
+  map.on("dblclick", () => {
+    if (cursorMode === "draw" && sketchPoints.length >= 2 && (activeShapeType === "polygon" || activeShapeType === "line")) {
+      finalizeSketchShape(false);
+    }
+  });
+
+  async function refreshAllGrids() {
+    if (!supabaseClient) return;
+    allGridsLayer.clearLayers();
+    const { data, error } = await supabaseClient.rpc("get_all_grids_status");
+    if (error) return logStatus("Error loading grids: " + error.message);
+
+    const rows = Array.isArray(data) ? data : [];
+    const showTooltips = (inGridMode || cursorMode === "select") && !pickingCorners;
+
+    rows.forEach((g) => {
+      const gridId = g.out_grid_id ?? g.grid_id;
+      const geojsonStr = g.out_geojson ?? g.geojson;
+      const statusVal = g.out_status ?? g.status;
+      const activeLocker = g.out_locked_by ?? g.locked_by ?? null;
+      const dbLastMapper = g.out_last_mapper_id ?? g.last_mapper_id ?? null;
+      const priorMapper = dbLastMapper || localGridHistory.get(gridId) || null;
+      if (dbLastMapper) localGridHistory.set(gridId, dbLastMapper);
+
+      const isLocked = statusVal === "locked";
+      const color = isLocked ? "#ef4444" : "#22c55e";
+
+      const layer = L.geoJSON(JSON.parse(geojsonStr), {
+        style: {
+          color: color,
+          weight: isLocked ? 3 : 2,
+          fillColor: color,
+          fillOpacity: isLocked ? 0 : 0.08,
+          dashArray: isLocked ? "5, 4" : null
+        }
+      });
+
+      layer.on("mouseover", () => {
+        const mapEl = document.getElementById("map");
+        if (!mapEl) return;
+        if (cursorMode === "draw") {
+          mapEl.style.cursor = "crosshair";
+        } else {
+          mapEl.style.cursor = "";
+        }
+      });
+
+      layer.on("mouseout", () => {
+        const mapEl = document.getElementById("map");
+        if (mapEl) mapEl.style.cursor = "";
+      });
+
+      layer.on("click", async (ev) => {
+        if (cursorMode === "draw" || pickingCorners) {
+          return;
+        }
+        L.DomEvent.stopPropagation(ev);
+
+        if (cursorMode === "select" && !inGridMode) {
+          const ownerNote = isLocked && activeLocker
+            ? ` · locked by ${activeLocker}`
+            : (priorMapper ? ` · last worked by ${priorMapper}` : "");
+          logStatus(`Selected grid ${gridId} (${statusVal}${ownerNote}).`);
+          return;
+        }
+
+        if (!inGridMode) return;
+
+        if (isLocked) {
+          const lockedByNote = activeLocker
+            ? ` by ${activeLocker}`
+            : (priorMapper ? ` (last worked by ${priorMapper})` : "");
+          logStatus(`Grid ${gridId} is LOCKED${lockedByNote} and cannot be selected right now.`);
+          return;
+        }
+        await claimAndEnterGrid(gridId, priorMapper);
+      });
+
+      let tooltipText = `${gridId} (${statusVal})`;
+      if (isLocked && activeLocker) {
+        tooltipText = `${gridId} (${statusVal} · locked by ${activeLocker})`;
+      } else if (!isLocked && priorMapper) {
+        tooltipText = `${gridId} (${statusVal} · visited by ${priorMapper})`;
+      }
+
+      layer.eachLayer((sub) => {
+        sub._gridTooltipText = tooltipText;
+        if (showTooltips) {
+          sub.bindTooltip(tooltipText);
+        }
+      });
+
+      allGridsLayer.addLayer(layer);
+    });
+
+    if (gridsVisible && !map.hasLayer(allGridsLayer)) {
+      map.addLayer(allGridsLayer);
+    }
+    registerOrUpdateGridsLayerEntry(rows.length);
+  }
+
+  if (supabaseClient) {
+    supabaseClient
+      .channel("task_grids_live_updates")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "task_grids" },
+        () => {
+          refreshAllGrids();
+        }
+      )
+      .subscribe();
+  }
+
+  async function claimAndEnterGrid(gridId, priorMapper = null) {
+    const mapperId = getMapperId();
+    if (!mapperId) return;
+
+    await releasePreviousGridIfNeeded(mapperId, gridId);
+
+    const { data, error } = await supabaseClient.rpc("claim_specific_grid", {
+      p_grid_id: gridId,
+      p_mapper_id: mapperId
+    });
+
+    if (error) return logStatus("Claim error: " + error.message);
+    if (!data || data.length === 0) {
+      await refreshAllGrids();
+      return logStatus(`Grid ${gridId} was already taken. Pick another green grid.`);
+    }
+
+    setGridModeUI(false);
+    const task = Array.isArray(data) ? data[0] : data;
+    currentGridId = task.grid_id;
+    drawnItems.clearLayers();
+
+    const knownPrior = priorMapper || task.last_mapper_id || localGridHistory.get(currentGridId) || null;
+    localGridHistory.set(currentGridId, mapperId);
+
+    if (activeHighlightLayer) map.removeLayer(activeHighlightLayer);
+    activeHighlightLayer = L.geoJSON(JSON.parse(task.geojson), {
+      style: { color: "#f59e0b", weight: 3.5, fillOpacity: 0.06, dashArray: "6, 4" }
+    }).addTo(map);
+
+    map.fitBounds(activeHighlightLayer.getBounds());
+    document.getElementById("activeGridBadge").innerText = `${task.grid_id} (Pass ${task.pass_number})`;
+
+    if (teamChannel && joinedTeamCode && joinedMapperId) {
+      await teamChannel.track({
+        mapper_id: joinedMapperId,
+        team_code: joinedTeamCode,
+        grid_id: currentGridId,
+        joined_at: new Date().toISOString()
+      });
+    }
+
+    const visitedInfo = knownPrior && knownPrior !== mapperId
+      ? ` Note: ${knownPrior} previously worked on this grid.`
+      : "";
+    logStatus(`Entered & locked ${task.grid_id}. Previous grid lock released automatically.${visitedInfo}`);
+    await refreshAllGrids();
+  }
+
+  async function submitGrid(reenterGridMode) {
+    if (!currentGridId) return logStatus("No active grid locked.");
+    const mapperId = getMapperId();
+    if (!mapperId) return;
+
+    const fc = drawnItems.toGeoJSON();
+    if (fc.features.length === 0) return logStatus("Draw at least one feature before submitting.");
+
+    if (window.turf && typeof turf.kinks === "function") {
+      for (let i = 0; i < fc.features.length; i++) {
+        if (turf.kinks(fc.features[i]).features.length > 0) {
+          return logStatus(`Topology Error on feature #${i + 1}: Self-intersecting geometry.`);
+        }
+      }
+    }
+
+    const submittedGridId = currentGridId;
+    const { data, error } = await supabaseClient.rpc("submit_grid_work", {
+      p_grid_id: currentGridId,
+      p_mapper_id: mapperId,
+      p_features: fc.features
+    });
+
+    if (error) return logStatus("Submission error: " + error.message);
+
+    localGridHistory.set(submittedGridId, mapperId);
+    drawnItems.clearLayers();
+    if (activeHighlightLayer) map.removeLayer(activeHighlightLayer);
+    currentGridId = null;
+    document.getElementById("activeGridBadge").innerText = "None";
+
+    if (teamChannel && joinedTeamCode && joinedMapperId) {
+      await teamChannel.track({
+        mapper_id: joinedMapperId,
+        team_code: joinedTeamCode,
+        grid_id: null,
+        joined_at: new Date().toISOString()
+      });
+    }
+
+    logStatus(data);
+    await refreshAllGrids();
+
+    if (reenterGridMode) {
+      await toggleGridMode();
+    }
+  }
+
+  function exportLocalGeoJSON() {
+    if (activeDrawTargetId) {
+      const target = customLayers.find((x) => x.id === activeDrawTargetId);
+      if (target && typeof target.layer.toGeoJSON === "function") {
+        exportLayerGeoJSON(target.layer, target.name.replace(/\s+/g, "_"));
+        return;
+      }
+    }
+    exportLayerGeoJSON(drawnItems, currentGridId || "digitized");
+  }
+
+  document.getElementById("joinTeamBtn").addEventListener("click", joinTeam);
+  document.getElementById("leaveTeamBtn").addEventListener("click", leaveTeam);
+  document.getElementById("syncSharedLayersBtn").addEventListener("click", syncTeamLayersNow);
+  document.getElementById("sendChatBtn").addEventListener("click", sendTeamChatMessage);
+  document.getElementById("chatInput").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      sendTeamChatMessage();
+    }
+  });
+
+  document.getElementById("cursorPanBtn").addEventListener("click", () => applyCursorMode("pan", true));
+  document.getElementById("cursorDrawBtn").addEventListener("click", () => applyCursorMode("draw", true));
+  document.getElementById("cursorSelectBtn").addEventListener("click", () => applyCursorMode("select", true));
+
+  document.getElementById("toolPolygonBtn").addEventListener("click", () => setActiveShapeTool("polygon"));
+  document.getElementById("toolLineBtn").addEventListener("click", () => setActiveShapeTool("line"));
+  document.getElementById("toolRectBtn").addEventListener("click", () => setActiveShapeTool("rectangle"));
+  document.getElementById("toolPointBtn").addEventListener("click", () => setActiveShapeTool("point"));
+  document.getElementById("toolFinishBtn").addEventListener("click", () => finalizeSketchShape(true));
+  document.getElementById("toolUndoBtn").addEventListener("click", undoLastSketchPoint);
+  document.getElementById("toolCancelBtn").addEventListener("click", cancelSketchShape);
+
+  document.getElementById("gridModeBtn").addEventListener("click", toggleGridMode);
+  document.getElementById("openGridDialogBtn").addEventListener("click", openGridCreationDialog);
+  document.getElementById("refreshGridsBtn").addEventListener("click", refreshAllGrids);
+  document.getElementById("clearAllGridsBtn").addEventListener("click", clearAllGrids);
+  document.getElementById("submitGridBtn").addEventListener("click", () => submitGrid(false));
+  document.getElementById("submitAndReenterBtn").addEventListener("click", () => submitGrid(true));
+  document.getElementById("exportGeojsonBtn").addEventListener("click", exportLocalGeoJSON);
+  document.getElementById("startCornersBtn").addEventListener("click", startCornerPickingFromDialog);
+  document.getElementById("cancelDialogBtn").addEventListener("click", cancelGridCreationDialog);
+
+  document.getElementById("openCreateVectorBtn").addEventListener("click", openCreateVectorModal);
+  document.getElementById("confirmCreateVectorBtn").addEventListener("click", confirmCreateVectorLayer);
+  document.getElementById("cancelCreateVectorBtn").addEventListener("click", closeCreateVectorModal);
+
+  document.getElementById("openDigitizeUploadBtn").addEventListener("click", openDigitizeUploadModal);
+  document.getElementById("confirmDigitizeUploadBtn").addEventListener("click", confirmDigitizeUploadLayer);
+  document.getElementById("cancelDigitizeUploadBtn").addEventListener("click", closeDigitizeUploadModal);
+
+  document.getElementById("openAddGeojsonBtn").addEventListener("click", openAddGeojsonModal);
+  document.getElementById("confirmAddGeojsonBtn").addEventListener("click", confirmAddGeojsonLayer);
+  document.getElementById("cancelGeojsonBtn").addEventListener("click", closeAddGeojsonModal);
+
+  document.getElementById("openAddTileBtn").addEventListener("click", openAddTileModal);
+  document.getElementById("confirmAddTileBtn").addEventListener("click", confirmAddTileLayer);
+  document.getElementById("cancelTileBtn").addEventListener("click", closeAddTileModal);
+
+  document.getElementById("openAddWmsBtn").addEventListener("click", openAddWmsModal);
+  document.getElementById("confirmAddWmsBtn").addEventListener("click", confirmAddWmsLayer);
+  document.getElementById("cancelWmsBtn").addEventListener("click", closeAddWmsModal);
+
+  document.getElementById("openAddWfsBtn").addEventListener("click", openAddWfsModal);
+  document.getElementById("confirmAddWfsBtn").addEventListener("click", confirmAddWfsLayer);
+  document.getElementById("cancelWfsBtn").addEventListener("click", closeAddWfsModal);
+
+  updateDrawTargetLabel();
+  updateTeamBadge();
+  registerOrUpdateGridsLayerEntry(0);
+  renderUsersList();
+  renderChatMessages();
+  refreshShareSourceOptions();
+  refreshAllGrids();
+</script>
+</body>
+</html>
